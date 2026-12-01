@@ -58,6 +58,176 @@ function spawnConfetti(count = 60) {
 }
 
 // ---------------------------------------------------------------------------
+// Live host presenter (optional camera + mic) — stands in for the animated
+// mascot wherever a mascot is shown, the moment the host turns it on; the
+// mascot is the default and comes right back the moment it's off. Signaling
+// rides the existing socket.io connection; this is a simple mesh (host opens
+// one RTCPeerConnection per connected player), which fits a party-sized room
+// and doesn't need a separate media server.
+// ---------------------------------------------------------------------------
+const RTC_CONFIG = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+
+let hostStream = null;                  // host-only: local camera+mic MediaStream
+let hostCameraOn = false;               // host-only: toggle state
+const hostPeerConns = {};               // host-only: playerSocketId -> RTCPeerConnection
+let knownPlayerSocketIds = new Set();   // host-only: who we've already wired up
+
+let playerPeerConn = null;              // player-only: single connection back to the host
+let hostRemoteStream = null;            // player-only: stream received from the host
+
+/** Swap every mascot slot currently on the page between the animated SVG and
+ *  a live video feed. Cheap to apply to slots not on the active screen too —
+ *  only the one on the visible screen is ever actually seen. */
+function setPresenterVisual(stream, muted) {
+  Object.keys(mascots).forEach((id) => {
+    const svgRoot = mascots[id];
+    const wrap = svgRoot.parentElement;
+    let vid = wrap.querySelector("video.presenter-video");
+    if (stream) {
+      if (!vid) {
+        vid = document.createElement("video");
+        vid.className = "presenter-video" + (svgRoot.classList.contains("sm") ? " sm" : "");
+        vid.autoplay = true;
+        vid.playsInline = true;
+        wrap.appendChild(vid);
+      }
+      vid.muted = muted;
+      if (vid.srcObject !== stream) vid.srcObject = stream;
+      vid.classList.remove("hidden");
+      svgRoot.classList.add("hidden-by-video");
+    } else {
+      if (vid) vid.classList.add("hidden");
+      svgRoot.classList.remove("hidden-by-video");
+    }
+  });
+}
+
+function setCameraStatus(text, isErr) {
+  const el = document.getElementById("camera-status-text");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("hidden", !text);
+  el.classList.toggle("err", !!isErr);
+}
+
+function setCameraButtonsOn(on) {
+  const b1 = document.getElementById("btn-camera-toggle");
+  const b2 = document.getElementById("btn-camera-toggle-2");
+  if (b1) { b1.classList.toggle("on", on); b1.textContent = on ? "🎥 خاموش کردن دوربین و میکروفون" : "🎥 روشن کردن دوربین و میکروفون"; }
+  if (b2) { b2.classList.toggle("on", on); b2.textContent = on ? "🎥 خاموش کردن دوربین" : "🎥 دوربین و میکروفون"; }
+}
+
+async function createHostPeerConnection(playerSocketId) {
+  if (hostPeerConns[playerSocketId]) return; // already connected/connecting
+  const pc = new RTCPeerConnection(RTC_CONFIG);
+  hostPeerConns[playerSocketId] = pc;
+  if (hostStream) hostStream.getTracks().forEach((track) => pc.addTrack(track, hostStream));
+  pc.onicecandidate = (e) => {
+    if (e.candidate) socket.emit("rtc_ice", { toSocketId: playerSocketId, candidate: e.candidate });
+  };
+  try {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    socket.emit("rtc_offer", { toSocketId: playerSocketId, sdp: offer });
+  } catch (e) {
+    closeHostPeerConnection(playerSocketId);
+  }
+}
+
+function closeHostPeerConnection(playerSocketId) {
+  const pc = hostPeerConns[playerSocketId];
+  if (pc) {
+    pc.close();
+    delete hostPeerConns[playerSocketId];
+  }
+}
+
+async function turnHostCameraOn() {
+  try {
+    hostStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+  } catch (e) {
+    setCameraStatus("اجازه‌ی دسترسی به دوربین/میکروفون داده نشد — مجری انیمیشنی باقی می‌مونه.", true);
+    return;
+  }
+  hostCameraOn = true;
+  setCameraButtonsOn(true);
+  setCameraStatus("");
+  setPresenterVisual(hostStream, true); // muted locally — it's the host's own mic
+  socket.emit("host_camera_state", { on: true });
+  for (const sid of knownPlayerSocketIds) createHostPeerConnection(sid);
+}
+
+function turnHostCameraOff() {
+  hostCameraOn = false;
+  setCameraButtonsOn(false);
+  setCameraStatus("");
+  if (hostStream) {
+    hostStream.getTracks().forEach((t) => t.stop());
+    hostStream = null;
+  }
+  Object.keys(hostPeerConns).forEach(closeHostPeerConnection);
+  setPresenterVisual(null, false);
+  socket.emit("host_camera_state", { on: false });
+}
+
+document.getElementById("btn-camera-toggle").addEventListener("click", () => {
+  if (hostCameraOn) turnHostCameraOff(); else turnHostCameraOn();
+});
+document.getElementById("btn-camera-toggle-2").addEventListener("click", () => {
+  if (hostCameraOn) turnHostCameraOff(); else turnHostCameraOn();
+});
+
+socket.on("rtc_peer_left", ({ socketId }) => {
+  closeHostPeerConnection(socketId);
+  knownPlayerSocketIds.delete(socketId);
+});
+
+// Host side: a player answered our offer.
+socket.on("rtc_answer", ({ fromSocketId, sdp }) => {
+  const pc = hostPeerConns[fromSocketId];
+  if (pc) pc.setRemoteDescription(new RTCSessionDescription(sdp)).catch(() => {});
+});
+
+// Both sides: ICE candidates, routed by role (host keeps one connection per
+// player keyed by socketId; a player keeps exactly one connection, to the host).
+socket.on("rtc_ice", ({ fromSocketId, candidate }) => {
+  if (!candidate) return;
+  const pc = myRole === "host" ? hostPeerConns[fromSocketId] : playerPeerConn;
+  if (pc) pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+});
+
+// Player side: the host is calling — build our end of the connection.
+socket.on("rtc_offer", async ({ fromSocketId, sdp }) => {
+  if (myRole !== "player") return;
+  if (playerPeerConn) { playerPeerConn.close(); playerPeerConn = null; }
+  const pc = new RTCPeerConnection(RTC_CONFIG);
+  playerPeerConn = pc;
+  pc.onicecandidate = (e) => {
+    if (e.candidate) socket.emit("rtc_ice", { toSocketId: fromSocketId, candidate: e.candidate });
+  };
+  pc.ontrack = (e) => {
+    hostRemoteStream = e.streams[0];
+    setPresenterVisual(hostRemoteStream, false);
+  };
+  try {
+    await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    socket.emit("rtc_answer", { toSocketId: fromSocketId, sdp: answer });
+  } catch (e) { /* on failure the player just keeps the animated mascot */ }
+});
+
+// Player side: the host flipped its camera off — drop back to the mascot
+// right away. When it flips on, we just wait for rtc_offer -> ontrack so the
+// video never shows a blank frame.
+socket.on("host_camera_state", ({ on }) => {
+  if (myRole !== "player" || on) return;
+  if (playerPeerConn) { playerPeerConn.close(); playerPeerConn = null; }
+  hostRemoteStream = null;
+  setPresenterVisual(null, false);
+});
+
+// ---------------------------------------------------------------------------
 // Role select
 // ---------------------------------------------------------------------------
 let myRole = null; // "host" | "player"
@@ -112,6 +282,13 @@ socket.on("player_joined", ({ players }) => {
     chip.textContent = p.nickname;
     row.appendChild(chip);
   }
+  // If the camera/mic is already on, any brand-new player needs its own
+  // WebRTC offer; see the "Live host presenter" section below.
+  const nowIds = new Set(players.map((p) => p.socketId).filter(Boolean));
+  for (const sid of nowIds) {
+    if (!knownPlayerSocketIds.has(sid) && hostCameraOn) createHostPeerConnection(sid);
+  }
+  knownPlayerSocketIds = nowIds;
 });
 
 document.getElementById("btn-start-game").addEventListener("click", () => {
@@ -338,6 +515,9 @@ document.getElementById("btn-join").addEventListener("click", () => {
 });
 
 socket.on("room_closed", () => {
+  if (hostStream) hostStream.getTracks().forEach((t) => t.stop());
+  Object.values(hostPeerConns).forEach((pc) => pc.close());
+  if (playerPeerConn) playerPeerConn.close();
   alert("اتاق بازی بسته شد (مجری خارج شد).");
   location.reload();
 });

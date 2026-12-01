@@ -60,6 +60,7 @@
       <span id="pq-cat"></span>
       <span id="pq-timer">۲۰</span>
     </div>
+    <div class="mascot-wrap"><div id="mascot-player-question"></div></div>
     <div class="timer-track"><div id="pq-timer-fill" class="timer-fill"></div></div>
     <p class="q-text" id="pq-text" style="margin:16px 0"></p>
     <div class="player-tile-grid" id="pq-tiles"></div>
@@ -92,6 +93,8 @@
 <section id="screen-host-lobby" class="screen">
   <div class="panel glass host-panel">
     <div class="mascot-wrap"><div id="mascot-host-lobby"></div></div>
+    <button id="btn-camera-toggle" class="btn btn-ghost camera-toggle-btn" type="button">🎥 روشن کردن دوربین و میکروفون</button>
+    <p id="camera-status-text" class="camera-status hidden"></p>
     <div class="room-code-box">
       <span>کد اتاق:</span>
       <span class="room-code" id="host-room-code">-----</span>
@@ -129,6 +132,7 @@
 <section id="screen-host-game" class="screen">
   <div class="host-stage">
     <div class="mascot-wrap"><div id="mascot-host-game"></div></div>
+    <button id="btn-camera-toggle-2" class="btn btn-ghost camera-toggle-btn sm" type="button">🎥 دوربین و میکروفون</button>
     <div class="speech-bubble hidden" id="host-speech"></div>
 
     <div id="host-question-view" class="hidden" style="width:100%">

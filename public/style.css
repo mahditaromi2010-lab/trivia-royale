@@ -77,9 +77,27 @@ input.text-input{
 .role-card small{color:var(--ink-dim);}
 
 /* ===================== Mascot ===================== */
-.mascot-wrap{display:flex;justify-content:center;margin-bottom:6px;}
+.mascot-wrap{display:flex;justify-content:center;margin-bottom:6px;position:relative;}
 .mascot-svg{width:150px;height:auto;overflow:visible;}
 .mascot-svg.sm{width:92px;}
+.mascot-svg.hidden-by-video{display:none;}
+
+/* Live host camera/mic feed — stands in for the animated mascot wherever a
+   mascot is normally shown, once the host turns their camera on (see
+   DESIGN.md motion note: the mascot is the default, not the only option). */
+.presenter-video{
+  width:150px;height:150px;border-radius:50%;object-fit:cover;
+  border:3px solid var(--outline);box-shadow:var(--shadow-stage);
+  background:var(--canvas-mid);
+}
+.presenter-video.sm{width:92px;height:92px;}
+.presenter-video.hidden{display:none;}
+
+.camera-toggle-btn{width:auto;padding:10px 18px;font-size:.88rem;margin:4px 0 2px;}
+.camera-toggle-btn.sm{padding:7px 14px;font-size:.8rem;}
+.camera-toggle-btn.on{background:rgba(255,61,154,.18);border-color:var(--magenta);color:var(--magenta);}
+.camera-status{color:var(--ink-dim);text-align:center;font-size:.82rem;margin:0 0 6px;}
+.camera-status.err{color:#ffb0c4;}
 .m-body-grp{transform-box:fill-box;transform-origin:50% 60%;animation:mascotBob 2.6s ease-in-out infinite;}
 @keyframes mascotBob{0%,100%{transform:translateY(0) rotate(0);}50%{transform:translateY(-6px) rotate(-1.5deg);}}
 
