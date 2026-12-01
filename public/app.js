@@ -435,6 +435,15 @@ function renderPlayerResult(data) {
   card.className = "panel glass player-result-card " + (correct ? "correct" : "wrong");
   document.getElementById("pr-title").textContent = correct ? "آفرین! درست بود ✅" : "اشتباه بود ❌";
   document.getElementById("pr-gained").textContent = mine ? `+${mine.gained}` : "+0";
+  const correctTextEl = document.getElementById("pr-correct-text");
+  if (!correct && currentQuestionData) {
+    const correctOpt = currentQuestionData.options[data.correctIndex];
+    correctTextEl.innerHTML = `پاسخ درست: ${TILE_STYLES[data.correctIndex].shape} <b>${correctOpt}</b>`;
+    correctTextEl.classList.remove("hidden");
+  } else {
+    correctTextEl.textContent = "";
+    correctTextEl.classList.add("hidden");
+  }
   const rank = data.leaderboard.findIndex((p) => p.nickname === myNickname) + 1;
   document.getElementById("pr-rank").textContent = rank ? `رتبه‌ی فعلی تو: ${rank} از ${data.leaderboard.length}` : "";
   window.Mascot.pulseMascotState(mascots["mascot-player-result"], correct ? "state-correct" : "state-wrong", 1200);

@@ -207,6 +207,8 @@ input.text-input{
 .player-result-card.correct h2{color:var(--success);}
 .player-result-card.wrong h2{color:var(--danger);}
 .gained{font-size:2.2rem;font-weight:800;color:var(--gold);margin:6px 0;}
+.correct-answer-text{font-size:.95rem;color:var(--ink-dim);background:rgba(255,255,255,.06);border:1px solid var(--outline);border-radius:12px;padding:8px 14px;margin:4px 0 10px;}
+.correct-answer-text b{color:var(--ink);}
 
 /* ===================== Podium ===================== */
 .podium-wrap{display:flex;align-items:flex-end;gap:14px;margin:20px 0;}
