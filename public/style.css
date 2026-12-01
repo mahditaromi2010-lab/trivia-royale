@@ -209,3 +209,24 @@ input.text-input{
   .q-text{font-size:1.2rem;}
   .player-tile{min-height:96px;font-size:1.05rem;}
 }
+
+/* Respect reduced-motion: keep the mascot's state fully readable (a static
+   friendly pose) without the continuous idle bob/blink/pulse loops, and drop
+   the transient reaction/confetti motion down to a near-instant state change
+   instead of a full animated transition. */
+@media (prefers-reduced-motion: reduce){
+  .m-body-grp,
+  .m-eyelids rect,
+  .m-mic-grp,
+  .m-aura,
+  .mascot-svg.state-intro .m-arm-grp,
+  .mascot-svg.state-correct .m-body-grp,
+  .mascot-svg.state-wrong .m-body-grp,
+  .mascot-svg.state-win .m-body-grp,
+  .mascot-svg.state-win .m-arm-grp{
+    animation-duration:.01ms !important;
+    animation-iteration-count:1 !important;
+  }
+  .confetti-piece{animation-duration:.01ms !important;}
+  *{transition-duration:.01ms !important;}
+}
