@@ -65,7 +65,27 @@ function spawnConfetti(count = 60) {
 // one RTCPeerConnection per connected player), which fits a party-sized room
 // and doesn't need a separate media server.
 // ---------------------------------------------------------------------------
-const RTC_CONFIG = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+// A STUN-only config fails silently behind a lot of real-world networks
+// (strict NATs, corporate/ISP firewalls, some VPN setups) — the two sides
+// simply never find a direct path and no video/audio ever shows up, with no
+// error anywhere. The free relay below is the fallback for exactly that case:
+// if a direct (STUN) path can't be found, traffic is relayed through it
+// instead over a port that looks like ordinary HTTPS, which gets through
+// far more restrictive networks.
+const RTC_CONFIG = {
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+    {
+      urls: [
+        "turn:openrelay.metered.ca:80",
+        "turn:openrelay.metered.ca:443",
+        "turn:openrelay.metered.ca:443?transport=tcp",
+      ],
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+  ],
+};
 
 let hostStream = null;                  // host-only: local camera+mic MediaStream
 let hostCameraOn = false;               // host-only: toggle state
@@ -124,6 +144,14 @@ async function createHostPeerConnection(playerSocketId) {
   if (hostStream) hostStream.getTracks().forEach((track) => pc.addTrack(track, hostStream));
   pc.onicecandidate = (e) => {
     if (e.candidate) socket.emit("rtc_ice", { toSocketId: playerSocketId, candidate: e.candidate });
+  };
+  // A direct connection can fail quietly on a restrictive network (strict
+  // NAT/firewall, some VPNs) even with the TURN relay configured above — the
+  // host should find out instead of just wondering why nothing shows up.
+  pc.oniceconnectionstatechange = () => {
+    if (pc.iceConnectionState === "failed" || pc.iceConnectionState === "disconnected") {
+      setCameraStatus("اتصال تصویر/صدا با یکی از بازیکن‌ها برقرار نشد (احتمالاً فیلترینگ یا VPN مانع شده) — اون بازیکن همون مجری انیمیشنی رو می‌بینه.", true);
+    }
   };
   try {
     const offer = await pc.createOffer();
@@ -208,6 +236,14 @@ socket.on("rtc_offer", async ({ fromSocketId, sdp }) => {
   pc.ontrack = (e) => {
     hostRemoteStream = e.streams[0];
     setPresenterVisual(hostRemoteStream, false);
+  };
+  // If this connection never actually comes up (same restrictive-network
+  // case as the host side), fall back to the mascot instead of sitting on a
+  // video element that will never receive anything.
+  pc.oniceconnectionstatechange = () => {
+    if ((pc.iceConnectionState === "failed" || pc.iceConnectionState === "disconnected") && hostRemoteStream === null) {
+      setPresenterVisual(null, false);
+    }
   };
   try {
     await pc.setRemoteDescription(new RTCSessionDescription(sdp));
