@@ -1,0 +1,18 @@
+{
+  "name": "trivia-royale",
+  "version": "1.0.0",
+  "description": "Live, host-led multiplayer trivia party game (Persian/RTL) with an animated presenter mascot, hand-written question banks across 8 categories, speed-based scoring and a podium finish.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

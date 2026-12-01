@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Trivia Royale | مسابقه‌ی بزرگ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- ===================== ROLE SELECT ===================== -->
+<section id="screen-role" class="screen active">
+  <div class="panel glass">
+    <div class="mascot-wrap"><div id="mascot-role" ></div></div>
+    <h1 class="logo">🎉 TRIVIA <span>ROYALE</span></h1>
+    <p class="subtitle">مسابقه‌ی بزرگ اطلاعات عمومی — زنده و گروهی</p>
+    <div class="role-cards">
+      <div class="role-card" id="card-host">
+        <span class="ic">🎤</span>
+        <div><b>مجری شو</b><small>یک اتاق بساز و بازی رو اجرا کن</small></div>
+      </div>
+      <div class="role-card" id="card-player">
+        <span class="ic">🙋</span>
+        <div><b>ورود به بازی</b><small>با کد اتاق به یک بازی بپیوند</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== PLAYER: JOIN ===================== -->
+<section id="screen-player-join" class="screen">
+  <div class="panel glass">
+    <div class="mascot-wrap"><div id="mascot-join"></div></div>
+    <h2 class="logo" style="font-size:1.4rem">ورود به بازی</h2>
+    <input id="join-code" class="text-input" maxlength="5" placeholder="کد اتاق (مثلاً AB3K9)" />
+    <input id="join-nick" class="text-input" maxlength="16" placeholder="نام خودت را وارد کن" style="letter-spacing:normal" />
+    <button id="btn-join" class="btn btn-primary">ورود</button>
+    <button id="btn-back-1" class="btn btn-ghost">بازگشت</button>
+    <p id="join-error" class="error-text"></p>
+  </div>
+</section>
+
+<!-- ===================== PLAYER: LOBBY (waiting) ===================== -->
+<section id="screen-player-lobby" class="screen">
+  <div class="panel glass" style="text-align:center">
+    <div class="mascot-wrap"><div id="mascot-player-lobby"></div></div>
+    <h2>خوش اومدی، <span id="pl-nick"></span>!</h2>
+    <p class="big-waiting">منتظر شروع بازی توسط مجری...</p>
+    <p class="status-text">کد اتاق: <b id="pl-code-echo"></b></p>
+  </div>
+</section>
+
+<!-- ===================== PLAYER: QUESTION ===================== -->
+<section id="screen-player-question" class="screen">
+  <div class="player-panel" style="width:100%;max-width:480px;text-align:center">
+    <div class="q-topbar">
+      <span id="pq-cat"></span>
+      <span id="pq-timer">۲۰</span>
+    </div>
+    <div class="timer-track"><div id="pq-timer-fill" class="timer-fill"></div></div>
+    <p class="q-text" id="pq-text" style="margin:16px 0"></p>
+    <div class="player-tile-grid" id="pq-tiles"></div>
+    <p id="pq-waiting" class="big-waiting hidden">ارسال شد! منتظر بقیه‌ی بازیکن‌ها...</p>
+  </div>
+</section>
+
+<!-- ===================== PLAYER: RESULT ===================== -->
+<section id="screen-player-result" class="screen">
+  <div class="panel glass player-result-card" id="pr-card">
+    <div class="mascot-wrap"><div id="mascot-player-result"></div></div>
+    <h2 id="pr-title">—</h2>
+    <p class="gained" id="pr-gained"></p>
+    <p class="status-text" id="pr-rank"></p>
+  </div>
+</section>
+
+<!-- ===================== PLAYER: PODIUM ===================== -->
+<section id="screen-player-podium" class="screen">
+  <div class="panel glass" style="text-align:center">
+    <div class="mascot-wrap"><div id="mascot-player-podium"></div></div>
+    <h2>بازی تمام شد! 🏁</h2>
+    <p class="status-text" id="pp-myrank"></p>
+    <ol class="leaderboard" id="pp-leaderboard" style="margin-top:14px"></ol>
+    <button id="btn-player-restart" class="btn btn-primary" style="margin-top:16px">بازگشت به منو</button>
+  </div>
+</section>
+
+<!-- ===================== HOST: LOBBY ===================== -->
+<section id="screen-host-lobby" class="screen">
+  <div class="panel glass host-panel">
+    <div class="mascot-wrap"><div id="mascot-host-lobby"></div></div>
+    <div class="room-code-box">
+      <span>کد اتاق:</span>
+      <span class="room-code" id="host-room-code">-----</span>
+    </div>
+    <p class="status-text" style="margin-bottom:6px">بازیکن‌ها با این کد وارد بشن 👇</p>
+    <div class="player-chip-row" id="host-player-list"></div>
+
+    <p class="section-title">دسته‌بندی‌ها را انتخاب کن (چندتایی مجاز است)</p>
+    <div class="cat-grid" id="host-cat-grid"></div>
+
+    <div class="setting-row">
+      <span>تعداد سؤال از هر دسته</span>
+      <select id="host-qpc">
+        <option value="4">۴</option>
+        <option value="6" selected>۶</option>
+        <option value="8">۸</option>
+        <option value="10">۱۰</option>
+      </select>
+    </div>
+    <div class="setting-row">
+      <span>زمان هر سؤال</span>
+      <select id="host-time">
+        <option value="10000">۱۰ ثانیه</option>
+        <option value="20000" selected>۲۰ ثانیه</option>
+        <option value="30000">۳۰ ثانیه</option>
+      </select>
+    </div>
+
+    <button id="btn-start-game" class="btn btn-primary" style="margin-top:14px">شروع بازی 🚀</button>
+    <p id="host-error" class="error-text"></p>
+  </div>
+</section>
+
+<!-- ===================== HOST: INTRO / QUESTION / RESULT ===================== -->
+<section id="screen-host-game" class="screen">
+  <div class="host-stage">
+    <div class="mascot-wrap"><div id="mascot-host-game"></div></div>
+    <div class="speech-bubble hidden" id="host-speech"></div>
+
+    <div id="host-question-view" class="hidden" style="width:100%">
+      <div class="q-topbar">
+        <span id="hq-progress"></span>
+        <span id="hq-timer">۲۰</span>
+      </div>
+      <div class="timer-track"><div id="hq-timer-fill" class="timer-fill"></div></div>
+      <div class="glass q-card">
+        <div class="q-cat" id="hq-cat"></div>
+        <p class="q-text" id="hq-text"></p>
+      </div>
+      <div class="tiles-grid" id="hq-tiles" style="margin-top:14px"></div>
+      <p class="answer-progress" id="hq-answer-progress" style="text-align:center;margin-top:10px"></p>
+    </div>
+
+    <div id="host-result-view" class="hidden" style="width:100%">
+      <div class="glass q-card">
+        <p class="q-cat">پاسخ درست</p>
+        <p class="q-text" id="hr-correct-text"></p>
+      </div>
+      <p class="section-title">رتبه‌بندی فعلی</p>
+      <ol class="leaderboard" id="hr-leaderboard"></ol>
+      <button id="btn-next-question" class="btn btn-primary" style="margin-top:16px">سؤال بعدی ⏭️</button>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== HOST: PODIUM ===================== -->
+<section id="screen-host-podium" class="screen">
+  <div class="panel glass host-panel" style="text-align:center">
+    <div class="mascot-wrap"><div id="mascot-host-podium"></div></div>
+    <h2>🏆 نتیجه‌ی نهایی</h2>
+    <div class="podium-wrap" id="host-podium-wrap"></div>
+    <ol class="leaderboard" id="host-final-leaderboard"></ol>
+    <button id="btn-host-restart" class="btn btn-primary" style="margin-top:16px">بازی جدید</button>
+  </div>
+</section>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="mascot.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
