@@ -60,66 +60,58 @@ function spawnConfetti(count = 60) {
 // ---------------------------------------------------------------------------
 // Live host presenter (optional camera + mic) — stands in for the animated
 // mascot wherever a mascot is shown, the moment the host turns it on; the
-// mascot is the default and comes right back the moment it's off. Signaling
-// rides the existing socket.io connection; this is a simple mesh (host opens
-// one RTCPeerConnection per connected player), which fits a party-sized room
-// and doesn't need a separate media server.
+// mascot is the default and comes right back the moment it's off.
+//
+// This does NOT use peer-to-peer WebRTC. A direct peer connection (even with
+// a TURN relay fallback) can still be blocked outright on some networks/VPNs
+// with zero visible error — exactly the failure this game's players kept
+// hitting. Since the rest of the game already works reliably for everyone
+// over this same Socket.io connection, the presenter feed rides that same
+// proven path instead: the host grabs periodic JPEG frames from its own
+// camera and small raw-audio chunks from its own mic, and the server just
+// forwards both to the room. Lower quality than true WebRTC, but it works
+// wherever the game itself works.
 // ---------------------------------------------------------------------------
-// A STUN-only config fails silently behind a lot of real-world networks
-// (strict NATs, corporate/ISP firewalls, some VPN setups) — the two sides
-// simply never find a direct path and no video/audio ever shows up, with no
-// error anywhere. The free relay below is the fallback for exactly that case:
-// if a direct (STUN) path can't be found, traffic is relayed through it
-// instead over a port that looks like ordinary HTTPS, which gets through
-// far more restrictive networks.
-const RTC_CONFIG = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    {
-      urls: [
-        "turn:openrelay.metered.ca:80",
-        "turn:openrelay.metered.ca:443",
-        "turn:openrelay.metered.ca:443?transport=tcp",
-      ],
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
-  ],
-};
+const PRESENTER_FRAME_MS = 180;     // ~5.5 fps — plenty for a talking-head feed
+const PRESENTER_FRAME_SIZE = 240;   // square capture, CSS crops it into the circle
+const PRESENTER_AUDIO_RATE = 12000; // downsampled target rate — fine for voice, low bandwidth
 
-let hostStream = null;                  // host-only: local camera+mic MediaStream
-let hostCameraOn = false;               // host-only: toggle state
-const hostPeerConns = {};               // host-only: playerSocketId -> RTCPeerConnection
-let knownPlayerSocketIds = new Set();   // host-only: who we've already wired up
+let hostStream = null;        // host-only: local camera+mic MediaStream
+let hostCameraOn = false;     // host-only: toggle state
+let hostPreviewVideo = null;  // host-only: hidden <video> playing hostStream, used as the canvas source
+let hostCanvas = null;        // host-only: offscreen canvas frames are grabbed from
+let frameTimer = null;        // host-only: setInterval handle for frame capture
+let audioCtx = null;          // host-only (capture) AND player-only (playback) — never both at once in one tab
+let audioProcessor = null;    // host-only: ScriptProcessorNode capturing mic samples
+let audioMuteGain = null;     // host-only: silent sink so the processor actually fires
 
-let playerPeerConn = null;              // player-only: single connection back to the host
-let hostRemoteStream = null;            // player-only: stream received from the host
+let playerNextAudioTime = 0;  // player-only: scheduling cursor for seamless chunk playback
 
 /** Swap every mascot slot currently on the page between the animated SVG and
- *  a live video feed. Cheap to apply to slots not on the active screen too —
- *  only the one on the visible screen is ever actually seen. */
-function setPresenterVisual(stream, muted) {
+ *  the live presenter image. Cheap to apply to slots not on the active
+ *  screen too — only the one on the visible screen is ever actually seen. */
+function setPresenterVisual(showLive) {
   Object.keys(mascots).forEach((id) => {
     const svgRoot = mascots[id];
     const wrap = svgRoot.parentElement;
-    let vid = wrap.querySelector("video.presenter-video");
-    if (stream) {
-      if (!vid) {
-        vid = document.createElement("video");
-        vid.className = "presenter-video" + (svgRoot.classList.contains("sm") ? " sm" : "");
-        vid.autoplay = true;
-        vid.playsInline = true;
-        wrap.appendChild(vid);
+    let img = wrap.querySelector("img.presenter-video");
+    if (showLive) {
+      if (!img) {
+        img = document.createElement("img");
+        img.className = "presenter-video" + (svgRoot.classList.contains("sm") ? " sm" : "");
+        wrap.appendChild(img);
       }
-      vid.muted = muted;
-      if (vid.srcObject !== stream) vid.srcObject = stream;
-      vid.classList.remove("hidden");
+      img.classList.remove("hidden");
       svgRoot.classList.add("hidden-by-video");
     } else {
-      if (vid) vid.classList.add("hidden");
+      if (img) img.classList.add("hidden");
       svgRoot.classList.remove("hidden-by-video");
     }
   });
+}
+
+function setPresenterFrame(dataUrl) {
+  document.querySelectorAll("img.presenter-video").forEach((img) => { img.src = dataUrl; });
 }
 
 function setCameraStatus(text, isErr) {
@@ -137,39 +129,6 @@ function setCameraButtonsOn(on) {
   if (b2) { b2.classList.toggle("on", on); b2.textContent = on ? "🎥 خاموش کردن دوربین" : "🎥 دوربین و میکروفون"; }
 }
 
-async function createHostPeerConnection(playerSocketId) {
-  if (hostPeerConns[playerSocketId]) return; // already connected/connecting
-  const pc = new RTCPeerConnection(RTC_CONFIG);
-  hostPeerConns[playerSocketId] = pc;
-  if (hostStream) hostStream.getTracks().forEach((track) => pc.addTrack(track, hostStream));
-  pc.onicecandidate = (e) => {
-    if (e.candidate) socket.emit("rtc_ice", { toSocketId: playerSocketId, candidate: e.candidate });
-  };
-  // A direct connection can fail quietly on a restrictive network (strict
-  // NAT/firewall, some VPNs) even with the TURN relay configured above — the
-  // host should find out instead of just wondering why nothing shows up.
-  pc.oniceconnectionstatechange = () => {
-    if (pc.iceConnectionState === "failed" || pc.iceConnectionState === "disconnected") {
-      setCameraStatus("اتصال تصویر/صدا با یکی از بازیکن‌ها برقرار نشد (احتمالاً فیلترینگ یا VPN مانع شده) — اون بازیکن همون مجری انیمیشنی رو می‌بینه.", true);
-    }
-  };
-  try {
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    socket.emit("rtc_offer", { toSocketId: playerSocketId, sdp: offer });
-  } catch (e) {
-    closeHostPeerConnection(playerSocketId);
-  }
-}
-
-function closeHostPeerConnection(playerSocketId) {
-  const pc = hostPeerConns[playerSocketId];
-  if (pc) {
-    pc.close();
-    delete hostPeerConns[playerSocketId];
-  }
-}
-
 async function turnHostCameraOn() {
   try {
     hostStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
@@ -180,21 +139,73 @@ async function turnHostCameraOn() {
   hostCameraOn = true;
   setCameraButtonsOn(true);
   setCameraStatus("");
-  setPresenterVisual(hostStream, true); // muted locally — it's the host's own mic
+  setPresenterVisual(true); // the host sees its own local preview too, for confidence it's live
   socket.emit("host_camera_state", { on: true });
-  for (const sid of knownPlayerSocketIds) createHostPeerConnection(sid);
+
+  // Video: play the stream into a hidden <video>, then repeatedly grab a
+  // JPEG frame from it onto a canvas and broadcast that.
+  hostPreviewVideo = document.createElement("video");
+  hostPreviewVideo.srcObject = hostStream;
+  hostPreviewVideo.muted = true;
+  hostPreviewVideo.playsInline = true;
+  hostPreviewVideo.play().catch(() => {});
+  hostCanvas = document.createElement("canvas");
+  hostCanvas.width = PRESENTER_FRAME_SIZE;
+  hostCanvas.height = PRESENTER_FRAME_SIZE;
+  const ctx2d = hostCanvas.getContext("2d");
+  frameTimer = setInterval(() => {
+    if (hostPreviewVideo.readyState < 2) return; // no frame data yet
+    const vw = hostPreviewVideo.videoWidth, vh = hostPreviewVideo.videoHeight;
+    if (!vw || !vh) return;
+    // center-crop to a square so it fills the circular slot without distortion
+    const side = Math.min(vw, vh);
+    ctx2d.drawImage(hostPreviewVideo, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, PRESENTER_FRAME_SIZE, PRESENTER_FRAME_SIZE);
+    const dataUrl = hostCanvas.toDataURL("image/jpeg", 0.5);
+    setPresenterFrame(dataUrl); // update our own local preview too
+    socket.emit("presenter_frame", dataUrl);
+  }, PRESENTER_FRAME_MS);
+
+  // Audio: tap the mic track with a ScriptProcessorNode, downsample by
+  // simple decimation, and broadcast small Int16 PCM chunks. (ScriptProcessor
+  // is deprecated but universally supported; it must be connected to a
+  // destination to actually fire, hence the zero-gain sink below so the host
+  // never hears their own mic looped back.)
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = audioCtx.createMediaStreamSource(hostStream);
+    audioProcessor = audioCtx.createScriptProcessor(2048, 1, 1);
+    const decimation = Math.max(1, Math.round(audioCtx.sampleRate / PRESENTER_AUDIO_RATE));
+    audioProcessor.onaudioprocess = (e) => {
+      if (!hostCameraOn) return;
+      const input = e.inputBuffer.getChannelData(0);
+      const outLen = Math.floor(input.length / decimation);
+      const out = new Int16Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const s = Math.max(-1, Math.min(1, input[i * decimation]));
+        out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+      socket.emit("presenter_audio", { rate: Math.round(audioCtx.sampleRate / decimation), pcm: out.buffer });
+    };
+    audioMuteGain = audioCtx.createGain();
+    audioMuteGain.gain.value = 0;
+    source.connect(audioProcessor);
+    audioProcessor.connect(audioMuteGain);
+    audioMuteGain.connect(audioCtx.destination);
+  } catch (e) { /* audio capture is a bonus; video alone still gets the presenter across */ }
 }
 
 function turnHostCameraOff() {
   hostCameraOn = false;
   setCameraButtonsOn(false);
   setCameraStatus("");
-  if (hostStream) {
-    hostStream.getTracks().forEach((t) => t.stop());
-    hostStream = null;
-  }
-  Object.keys(hostPeerConns).forEach(closeHostPeerConnection);
-  setPresenterVisual(null, false);
+  if (hostStream) { hostStream.getTracks().forEach((t) => t.stop()); hostStream = null; }
+  if (frameTimer) { clearInterval(frameTimer); frameTimer = null; }
+  if (hostPreviewVideo) { hostPreviewVideo.pause(); hostPreviewVideo.srcObject = null; hostPreviewVideo = null; }
+  hostCanvas = null;
+  if (audioProcessor) { audioProcessor.disconnect(); audioProcessor = null; }
+  if (audioMuteGain) { audioMuteGain.disconnect(); audioMuteGain = null; }
+  if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+  setPresenterVisual(false);
   socket.emit("host_camera_state", { on: false });
 }
 
@@ -205,62 +216,39 @@ document.getElementById("btn-camera-toggle-2").addEventListener("click", () => {
   if (hostCameraOn) turnHostCameraOff(); else turnHostCameraOn();
 });
 
-socket.on("rtc_peer_left", ({ socketId }) => {
-  closeHostPeerConnection(socketId);
-  knownPlayerSocketIds.delete(socketId);
-});
-
-// Host side: a player answered our offer.
-socket.on("rtc_answer", ({ fromSocketId, sdp }) => {
-  const pc = hostPeerConns[fromSocketId];
-  if (pc) pc.setRemoteDescription(new RTCSessionDescription(sdp)).catch(() => {});
-});
-
-// Both sides: ICE candidates, routed by role (host keeps one connection per
-// player keyed by socketId; a player keeps exactly one connection, to the host).
-socket.on("rtc_ice", ({ fromSocketId, candidate }) => {
-  if (!candidate) return;
-  const pc = myRole === "host" ? hostPeerConns[fromSocketId] : playerPeerConn;
-  if (pc) pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
-});
-
-// Player side: the host is calling — build our end of the connection.
-socket.on("rtc_offer", async ({ fromSocketId, sdp }) => {
+// Player side: a fresh frame from the host — just paint it in.
+socket.on("presenter_frame", (dataUrl) => {
   if (myRole !== "player") return;
-  if (playerPeerConn) { playerPeerConn.close(); playerPeerConn = null; }
-  const pc = new RTCPeerConnection(RTC_CONFIG);
-  playerPeerConn = pc;
-  pc.onicecandidate = (e) => {
-    if (e.candidate) socket.emit("rtc_ice", { toSocketId: fromSocketId, candidate: e.candidate });
-  };
-  pc.ontrack = (e) => {
-    hostRemoteStream = e.streams[0];
-    setPresenterVisual(hostRemoteStream, false);
-  };
-  // If this connection never actually comes up (same restrictive-network
-  // case as the host side), fall back to the mascot instead of sitting on a
-  // video element that will never receive anything.
-  pc.oniceconnectionstatechange = () => {
-    if ((pc.iceConnectionState === "failed" || pc.iceConnectionState === "disconnected") && hostRemoteStream === null) {
-      setPresenterVisual(null, false);
-    }
-  };
-  try {
-    await pc.setRemoteDescription(new RTCSessionDescription(sdp));
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    socket.emit("rtc_answer", { toSocketId: fromSocketId, sdp: answer });
-  } catch (e) { /* on failure the player just keeps the animated mascot */ }
+  setPresenterVisual(true);
+  setPresenterFrame(dataUrl);
 });
 
-// Player side: the host flipped its camera off — drop back to the mascot
-// right away. When it flips on, we just wait for rtc_offer -> ontrack so the
-// video never shows a blank frame.
+// Player side: a chunk of the host's mic audio — schedule it to play right
+// after whatever's already queued, so chunks don't overlap or gap audibly.
+socket.on("presenter_audio", ({ rate, pcm }) => {
+  if (myRole !== "player") return;
+  try {
+    if (!audioCtx) { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); playerNextAudioTime = 0; }
+    const int16 = new Int16Array(pcm);
+    const float32 = new Float32Array(int16.length);
+    for (let i = 0; i < int16.length; i++) float32[i] = int16[i] / 0x8000;
+    const buffer = audioCtx.createBuffer(1, float32.length, rate);
+    buffer.copyToChannel(float32, 0);
+    const src = audioCtx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(audioCtx.destination);
+    const now = audioCtx.currentTime;
+    if (playerNextAudioTime < now + 0.05) playerNextAudioTime = now + 0.12; // small jitter buffer
+    src.start(playerNextAudioTime);
+    playerNextAudioTime += buffer.duration;
+  } catch (e) { /* a dropped audio chunk just means a brief gap, not a crash */ }
+});
+
+// Player side: the host flipped its camera off — drop back to the mascot.
 socket.on("host_camera_state", ({ on }) => {
   if (myRole !== "player" || on) return;
-  if (playerPeerConn) { playerPeerConn.close(); playerPeerConn = null; }
-  hostRemoteStream = null;
-  setPresenterVisual(null, false);
+  setPresenterVisual(false);
+  playerNextAudioTime = 0;
 });
 
 // ---------------------------------------------------------------------------

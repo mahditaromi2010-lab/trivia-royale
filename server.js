@@ -178,10 +178,8 @@ io.on("connection", (socket) => {
     socket.join(code);
 
     cb && cb({ ok: true, code });
-    // The host gets socketIds too (never sent to other players) so it can target
-    // a WebRTC offer at exactly this player if its camera/mic is already on.
     io.to(room.hostSocketId).emit("player_joined", {
-      players: [...room.players.values()].map((p) => ({ nickname: p.nickname, socketId: p.socketId })),
+      players: [...room.players.values()].map((p) => ({ nickname: p.nickname })),
     });
     socket.to(code).emit("lobby_update", {
       players: [...room.players.values()].map((p) => ({ nickname: p.nickname })),
@@ -191,17 +189,22 @@ io.on("connection", (socket) => {
     if (room.hostCameraOn) socket.emit("host_camera_state", { on: true });
   });
 
-  // ---- WebRTC signaling relay (host <-> each player, for the optional live
-  // camera/mic presenter feed). The server never looks at the SDP/ICE payload,
-  // it just forwards it to the named socket if that socket is in the same room.
-  function relayToSocket(toSocketId, event, payload) {
-    const target = io.sockets.sockets.get(toSocketId);
-    if (!target || target.data.roomCode !== socket.data.roomCode) return;
-    target.emit(event, { fromSocketId: socket.id, ...payload });
-  }
-  socket.on("rtc_offer", ({ toSocketId, sdp }) => relayToSocket(toSocketId, "rtc_offer", { sdp }));
-  socket.on("rtc_answer", ({ toSocketId, sdp }) => relayToSocket(toSocketId, "rtc_answer", { sdp }));
-  socket.on("rtc_ice", ({ toSocketId, candidate }) => relayToSocket(toSocketId, "rtc_ice", { candidate }));
+  // ---- Live presenter feed (optional host camera/mic), relayed over this
+  // same Socket.io connection instead of peer-to-peer WebRTC. A direct
+  // peer-to-peer path (even with a TURN relay fallback) can still be blocked
+  // outright on some networks/VPNs with no visible error — since the rest of
+  // this game already works reliably over this connection for everyone, the
+  // presenter feed rides the same proven path: periodic JPEG frames + small
+  // PCM audio chunks, forwarded host -> room by the server. Lower quality
+  // than true WebRTC, but it works wherever the game itself works.
+  socket.on("presenter_frame", (dataUrl) => {
+    if (socket.data.role !== "host") return;
+    socket.to(socket.data.roomCode).emit("presenter_frame", dataUrl);
+  });
+  socket.on("presenter_audio", (payload) => {
+    if (socket.data.role !== "host") return;
+    socket.to(socket.data.roomCode).emit("presenter_audio", payload);
+  });
 
   socket.on("host_camera_state", ({ on }) => {
     const code = socket.data.roomCode;
@@ -299,14 +302,11 @@ io.on("connection", (socket) => {
       room.players.delete(socket.id);
       room.answers.delete(socket.id);
       io.to(room.hostSocketId).emit("player_joined", {
-        players: [...room.players.values()].map((p) => ({ nickname: p.nickname, socketId: p.socketId })),
+        players: [...room.players.values()].map((p) => ({ nickname: p.nickname })),
       });
       socket.to(code).emit("lobby_update", {
         players: [...room.players.values()].map((p) => ({ nickname: p.nickname })),
       });
-      // Tell the host this player is gone so it can tear down that one
-      // WebRTC peer connection instead of leaving it dangling.
-      io.to(room.hostSocketId).emit("rtc_peer_left", { socketId: socket.id });
     }
   });
 });
