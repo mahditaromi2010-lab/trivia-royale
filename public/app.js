@@ -306,13 +306,6 @@ socket.on("player_joined", ({ players }) => {
     chip.textContent = p.nickname;
     row.appendChild(chip);
   }
-  // If the camera/mic is already on, any brand-new player needs its own
-  // WebRTC offer; see the "Live host presenter" section below.
-  const nowIds = new Set(players.map((p) => p.socketId).filter(Boolean));
-  for (const sid of nowIds) {
-    if (!knownPlayerSocketIds.has(sid) && hostCameraOn) createHostPeerConnection(sid);
-  }
-  knownPlayerSocketIds = nowIds;
 });
 
 document.getElementById("btn-start-game").addEventListener("click", () => {
